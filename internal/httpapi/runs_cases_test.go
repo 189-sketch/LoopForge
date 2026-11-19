@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -8,6 +9,46 @@ import (
 
 	"agentflow/internal/domain"
 )
+
+func TestLocalSandboxRunUsesResponsibleUsersExecutionTarget(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("control-plane", "server", time.Minute, false)
+	workflow := domain.WorkflowDefinition{ID: "local-sop", Name: "Local SOP", ProjectID: "platform", SandboxProfileID: "local",
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "approval"}},
+	}
+	if err := f.s.PutWorkflow(workflow); err != nil {
+		t.Fatal(err)
+	}
+	start := func(mode, runnerID string) string {
+		t.Helper()
+		response := cvBRequest(t, f, http.MethodPost, "/api/runs", map[string]string{
+			"workflowId": workflow.ID, "projectId": "platform", "input": "Run locally",
+		}, true)
+		var created domain.Run
+		if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &created) != nil {
+			t.Fatalf("start local SOP: HTTP %d %s", response.Code, response.Body.String())
+		}
+		run, ok := f.s.RunState(created.ID)
+		if !ok || run.WorkflowSnapshot.SandboxSnapshot == nil || run.WorkflowSnapshot.SandboxSnapshot.Profile.Driver != "local" ||
+			run.ExecutionContext.ResponsibleUserID != f.user.ID || run.ExecutionContext.ExecutionMode != mode ||
+			run.ExecutionContext.ExecutionRunnerID != runnerID {
+			t.Fatalf("unexpected sandbox or execution target: %+v", run)
+		}
+		return run.ID
+	}
+	first := start(domain.ExecutionModeCloud, "")
+	runner := domain.Runner{ID: "personal-runner", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline}
+	if err := f.s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetDefaultRunner(f.user.ID, runner.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	start(domain.ExecutionModeRunner, runner.ID)
+	if run, _ := f.s.RunState(first); run.ExecutionContext.ExecutionMode != domain.ExecutionModeCloud {
+		t.Fatalf("changing the default moved a previous run: %+v", run.ExecutionContext)
+	}
+}
 
 func TestRunReadAnalyticsAndActionBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)

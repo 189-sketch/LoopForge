@@ -21,3 +21,16 @@ func TestUnknownHTTPSRepositoryNeedsNoHostingAdapter(t *testing.T) {
 		}
 	}
 }
+
+func TestGitLabProjectPageRegistersCloneURL(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	resp := cvBRequest(t, f, http.MethodPost, "/api/repositories", map[string]string{
+		"projectId": "platform", "repoUrl": "https://gitlab.com/team/backend/app/-/tree/main",
+	}, true)
+	var r domain.Repository
+	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &r) != nil ||
+		r.Provider != domain.RepositoryProviderHTTPS || r.Name != "app" ||
+		r.WebURL != "https://gitlab.com/team/backend/app" || r.CloneURL != r.WebURL+".git" {
+		t.Fatalf("GitLab repository: HTTP %d %s", resp.Code, resp.Body.String())
+	}
+}

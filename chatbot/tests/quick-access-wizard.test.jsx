@@ -22,6 +22,8 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
   if (path === "/api/projects") return [project];
   if (path === "/api/repositories") return [];
   if (path === "/api/users/1/git-ssh-keys") return mockState.sshKeys || [];
+  if (path === "/api/users/1/git-http-credentials") return [{ host: "gitlab.com", platform: "gitlab" }];
+  if (path === "/api/executor-models") return { claude: { models: [{ id: "claude-sonnet-4-6", name: "Claude Sonnet" }] } };
   if (path === "/api/workflows")
     return [
       {
@@ -65,6 +67,29 @@ import QuickAccessWizard, {
 } from "../src/QuickAccessWizard.jsx";
 
 describe("QuickAccessWizard", () => {
+  test("creates a project with a GitLab repository and the selected Agent CLI and model", async () => {
+    const ui = userEvent.setup();
+    const executors = [{ id: "codebuddy", label: "CodeBuddy" }, { id: "claude-code", label: "Claude Code" }];
+    render(<QuickAccessWizard open createProject executors={executors} user={user} projects={[project]} />);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/projects"));
+    await ui.click(screen.getByLabelText("AI 执行器"));
+    await ui.click(screen.getByRole("option", { name: "Claude Code" }));
+    await ui.click(screen.getByRole("button", { name: "下一步" }));
+    expect(screen.getByRole("tab", { name: /新建项目/ })).toHaveAttribute("aria-selected", "true");
+    await ui.type(screen.getByPlaceholderText("https://github.com/owner/repo"), "https://gitlab.com/group/subgroup/app/-/tree/main");
+    await ui.click(screen.getByRole("button", { name: "下一步" }));
+    await ui.click(screen.getByLabelText("SOP 模型"));
+    await ui.click(await screen.findByRole("option", { name: "Claude Sonnet" }));
+    await ui.click(screen.getByRole("button", { name: "完成接入" }));
+    expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
+    expect(writeMock).toHaveBeenCalledWith("/api/repositories", expect.objectContaining({
+      provider: "https", cloneUrl: "https://gitlab.com/group/subgroup/app.git", gongfengProjectId: "",
+    }));
+    expect(writeMock).toHaveBeenCalledWith("/api/workflows/generic-backend-delivery/clone", expect.objectContaining({
+      agentExecution: { executorId: "claude", model: "claude-sonnet-4-6" },
+    }));
+  });
+
   test("names the shared models an administrator allowed", () => {
     expect(sharedModelNames(["glm-5.1", "deepseek-v4.1-flash"])).toBe("glm-5.1、Deepseek-V4.1-Flash");
     expect(sharedModelNames([], "deepseek-v4.1-flash")).toBe("Deepseek-V4.1-Flash");
@@ -203,7 +228,7 @@ describe("QuickAccessWizard", () => {
     );
     await screen.findByRole("dialog");
     await userAction.click(screen.getByRole("button", { name: "下一步" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("请先配置 GitHub Git Token、Git SSH 密钥或 CodeBuddy API Key");
+    expect(screen.getByRole("alert")).toHaveTextContent("请先配置 Git 仓库凭据或所选 AI 执行器的凭据");
     expect(screen.queryByText(/工蜂/)).toBeNull();
     await userAction.click(screen.getByText("使用访问令牌（高级）"));
     await userAction.type(

@@ -25,6 +25,7 @@ import {
 import "./quick-access-wizard.css";
 
 const DEFAULT_SOP_ID = "generic-backend-delivery";
+const DEFAULT_EXECUTORS = [{ id: "codebuddy", label: "CodeBuddy" }];
 
 // Display names for the models users without their own key may use.
 export function sharedModelNames(models, fallback = "") {
@@ -48,12 +49,12 @@ const STEPS = [
   {
     id: "auth",
     title: "凭据与授权",
-    desc: "GitHub 访问与模型密钥",
+    desc: "Git 仓库访问与 AI 执行器",
   },
   {
     id: "project",
     title: "项目与仓库",
-    desc: "选择或新建项目，绑定 GitHub 仓库",
+    desc: "选择或新建项目，绑定 Git 仓库",
   },
   {
     id: "workflow",
@@ -675,7 +676,7 @@ function deriveProjectKey(value) {
   return clean || "PROJ";
 }
 
-async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
+async function provisionFallbackProjectSOP(projectId, workflowId, owner, execution) {
   const sandboxId = `local-${projectId}`.slice(0, 60);
   await write(
     "/api/sandboxes",
@@ -700,7 +701,8 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
         name: role.name,
         projectId,
         version: 1,
-        executorId: "codebuddy",
+        executorId: execution?.executorId || "codebuddy",
+        model: execution?.model || "",
         description: role.description,
         prompt: role.prompt,
         artifactOutputs: [
@@ -742,7 +744,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
     when: "success",
   }));
 
-  const draft = await write(
+  return write(
     "/api/workflows",
     {
       id: workflowId,
@@ -762,10 +764,6 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
     },
     "PUT",
   );
-  return write(
-    `/api/workflows/${encodeURIComponent(draft.id)}/publish`,
-    {},
-  ).catch(() => draft);
 }
 
 export default function QuickAccessWizard({
@@ -773,6 +771,8 @@ export default function QuickAccessWizard({
   user,
   projects = [],
   projectId = "",
+  createProject = false,
+  executors = DEFAULT_EXECUTORS,
   sponsoredModel = "",
   sponsoredModels = [],
   onClose,
@@ -784,6 +784,11 @@ export default function QuickAccessWizard({
   const [phase, setPhase] = useState("wizard");
   const [storedUser, setStoredUser] = useState(user);
   const [sshCredentials, setSSHCredentials] = useState({ userId: null, keys: null, error: false });
+  const [httpsCredentials, setHTTPSCredentials] = useState(null);
+  const [executorChoice, setExecutorChoice] = useState("");
+  const [agentModel, setAgentModel] = useState("");
+  const [modelCatalog, setModelCatalog] = useState({});
+  const [createdProject, setCreatedProject] = useState(null);
   const [catalogProjects, setCatalogProjects] = useState(projects);
   const [repositories, setRepositories] = useState([]);
   const [workflows, setWorkflows] = useState([]);
@@ -949,6 +954,9 @@ export default function QuickAccessWizard({
     setGitToken("");
     setCodeBuddyApiKey("");
     setCodeBuddyEnvChoice(null);
+    setExecutorChoice("");
+    setAgentModel("");
+    setCreatedProject(null);
     setGitVerify(null);
     setCompletedSummary(null);
     setBindRepoNow(true);
@@ -1014,7 +1022,7 @@ export default function QuickAccessWizard({
         );
         const preferred =
           mine.find((project) => project.id === projectId) || mine[0] || null;
-        if (preferred) {
+        if (preferred && !createProject) {
           setProjectMode("existing");
           setSelectedProjectId(preferred.id);
           const ownedSop = nextWorkflows.find(
@@ -1042,14 +1050,20 @@ export default function QuickAccessWizard({
     return () => {
       active = false;
     };
-  }, [open, projectId, projects, user]);
+  }, [open, projectId, projects, user, createProject]);
 
   useEffect(() => {
     if (!open || !user?.id || user.isGuest) return undefined;
     let active = true;
     let generation = 0;
+    setHTTPSCredentials(null);
     const refresh = () => {
       const version = ++generation;
+      api(`/api/users/${encodeURIComponent(user.id)}/git-http-credentials`)
+        .then((items) => {
+          if (active && version === generation) setHTTPSCredentials(Array.isArray(items) ? items : []);
+        })
+        .catch(() => {});
       api(`/api/users/${encodeURIComponent(user.id)}/git-ssh-keys`)
         .then((keys) => {
           if (active && version === generation) setSSHCredentials({ userId: user.id, keys: Array.isArray(keys) ? keys : [], error: false });
@@ -1070,6 +1084,15 @@ export default function QuickAccessWizard({
       window.removeEventListener("message", credentialsChanged);
     };
   }, [open, user?.id, user?.isGuest]);
+
+  useEffect(() => {
+    if (!open || step !== 2 || projectMode !== "create") return undefined;
+    let active = true;
+    api("/api/executor-models").then((catalog) => {
+      if (active) setModelCatalog(catalog || {});
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [open, step, projectMode]);
 
   useEffect(() => {
     if (!open || !selectedWorkflowId) return undefined;
@@ -1187,16 +1210,28 @@ export default function QuickAccessWizard({
   const wizardStepCount = STEPS.length - 1;
   const gitReady = Boolean(storedUser?.gitHubCredentialConfigured || gitToken.trim());
   const hasSSHKeys = Boolean(storedUser?.gitSshKeyConfigured);
-  const selectedSSHRepo = parsedRepo || parseGongfengRepo(defaultRepo?.cloneUrl);
+  const selectedRepo = (bindRepoNow ? parsedRepo : null) || parseGongfengRepo(defaultRepo?.cloneUrl);
+  const selectedSSHRepo = selectedRepo?.provider === "ssh" ? selectedRepo : null;
   const sshKeysLoaded = sshCredentials.userId === user?.id && sshCredentials.keys !== null;
   const hasSSHKey = (remote) => sshKeysLoaded && !sshCredentials.error && sshCredentials.keys.some(
     (key) => globalThis.LoopForgeGitSSHHost(key.host) === remote?.host,
   );
   const sshReady = hasSSHKey(selectedSSHRepo);
-  const sshRepository = (parsedRepo || defaultRepo)?.provider === "ssh";
+  const httpsRepository = selectedRepo?.provider === "https";
   const codeBuddyReady = Boolean(
     storedUser?.codeBuddyApiKeyConfigured || codeBuddyApiKey.trim(),
   );
+  const executor = executors.find((item) => item.id === executorChoice) || DEFAULT_EXECUTORS[0];
+  const isCodeBuddy = executor.id === "codebuddy";
+  const executorId = executor.id === "claude-code" ? "claude" : executor.id;
+  const modelOptions = modelCatalog[executorId];
+  const modelCredential = { codex: "codexApiKey", "claude-code": "claudeCodeApiKey" }[executor.id] || `agentCli.${executor.id}`;
+  const executorReady = isCodeBuddy ? codeBuddyReady || Boolean(sponsoredModel) : Boolean(
+    storedUser?.[`${modelCredential}Configured`] || storedUser?.agentCliCredentials?.[executor.id]?.apiKeyConfigured,
+  );
+  const hasHTTPSCredential = (remote) => httpsCredentials?.some((item) => item.host === remote?.host);
+  const repoCredentialReady = selectedSSHRepo ? sshReady : httpsRepository ? hasHTTPSCredential(selectedRepo) : gitReady;
+  const repoCredentialLabel = selectedSSHRepo ? "Git SSH" : httpsRepository ? selectedRepo.host : "GitHub";
   // The CLI gets the stored text as-is: an old value such as china preselects
   // what it meant, and still differs from it, so 下一步 rewrites it.
   const storedCodeBuddyEnvRaw = String(
@@ -1287,8 +1322,8 @@ export default function QuickAccessWizard({
     if (saving) return;
     setError("");
     if (activeStep.id === "auth") {
-      if (!gitReady && !hasSSHKeys && !codeBuddyReady && !sponsoredModel) {
-        setError("请先配置 GitHub Git Token、Git SSH 密钥或 CodeBuddy API Key。");
+      if (!gitReady && !hasSSHKeys && !storedUser?.gitHttpCredentialsConfigured && !executorReady) {
+        setError("请先配置 Git 仓库凭据或所选 AI 执行器的凭据。");
         return;
       }
       setSaving(true);
@@ -1311,7 +1346,7 @@ export default function QuickAccessWizard({
         }
         // Saving a project with an existing id replaces it (members, TAPD
         // settings), so "new project" must never land on an existing one.
-        if (catalogProjects.some((item) => item.id === id)) {
+        if (id !== createdProject?.id && catalogProjects.some((item) => item.id === id)) {
           setError(
             `项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`,
           );
@@ -1329,7 +1364,7 @@ export default function QuickAccessWizard({
       }
       if (bindRepoNow && repoUrl.trim() && !parsedRepo) {
         setError(
-          "请输入 Git HTTPS 仓库链接或 Git SSH 克隆地址。",
+          "请输入 GitHub 或 GitLab 的 HTTPS 链接，或有效的 Git SSH 克隆地址。",
         );
         return;
       }
@@ -1346,11 +1381,11 @@ export default function QuickAccessWizard({
     setError("");
     try {
       const latestUser = await saveTypedCredentials();
-      let targetProject = currentProject;
+      let targetProject = projectMode === "create" ? createdProject : currentProject;
       // Save the SOP the page shows; a stale id hidden by the current
       // filter must never be bound to the project.
       const sopId = activeWorkflow?.id || DEFAULT_SOP_ID;
-      if (projectMode === "create") {
+      if (projectMode === "create" && !createdProject) {
         const id = slugifyProjectId(newProjectId || newProjectName);
         const key = deriveProjectKey(newProjectKey || id);
         if (catalogProjects.some((item) => item.id === id))
@@ -1371,7 +1406,9 @@ export default function QuickAccessWizard({
           },
           "POST",
         );
+        setCreatedProject(targetProject);
       } else if (
+        projectMode !== "create" &&
         targetProject &&
         targetProject.workflowId !== sopId &&
         Number(targetProject.ownerId) === Number(user?.id)
@@ -1385,10 +1422,12 @@ export default function QuickAccessWizard({
 
       let boundRepo = defaultRepo;
       if (bindRepoNow && parsedRepo && targetProject?.id && !repoBindBlocked) {
+        const repoUrlValue = parsedRepo.provider === "https" ? parsedRepo.cloneUrl : repoUrl.trim();
+        const gitTransport = ["ssh", "https"].includes(parsedRepo.provider);
         const existingRepo = (repositories || []).find(
           (repo) =>
             repo.projectId === targetProject.id &&
-            (["ssh", "https"].includes(parsedRepo.provider)
+            (gitTransport
               ? repo.cloneUrl === parsedRepo.cloneUrl
               : repo.gongfengProjectId === parsedRepo.project ||
                 repo.webUrl === parsedRepo.webUrl),
@@ -1400,11 +1439,11 @@ export default function QuickAccessWizard({
               ...existingRepo,
               provider: parsedRepo.provider,
               name: parsedRepo.name,
-              gongfengProjectId: parsedRepo.project,
+              gongfengProjectId: gitTransport ? "" : parsedRepo.project,
               webUrl: parsedRepo.webUrl || existingRepo.webUrl,
               cloneUrl: parsedRepo.cloneUrl,
               defaultBranch: repoBranch.trim() || "main",
-              repoUrl: repoUrl.trim(),
+              repoUrl: repoUrlValue,
             },
             "PUT",
           );
@@ -1413,13 +1452,14 @@ export default function QuickAccessWizard({
             projectId: targetProject.id,
             provider: parsedRepo.provider || "gongfeng",
             name: parsedRepo.name,
-            gongfengProjectId: parsedRepo.project,
+            gongfengProjectId: gitTransport ? "" : parsedRepo.project,
             webUrl: parsedRepo.webUrl,
             cloneUrl: parsedRepo.cloneUrl,
             defaultBranch: repoBranch.trim() || "main",
-            repoUrl: repoUrl.trim(),
+            repoUrl: repoUrlValue,
           });
         }
+        setRepositories((items) => [...items.filter((item) => item.id !== boundRepo.id), boundRepo]);
       }
 
       let provisionedWorkflow = activeWorkflow;
@@ -1446,6 +1486,9 @@ export default function QuickAccessWizard({
           const cloneId = `${sopId}-${targetProject.id}`.slice(0, 60);
           const ownerName =
             user?.chineseName || user?.loginName || "平台";
+          const agentExecution = projectMode === "create" && (executorChoice || agentModel)
+            ? { executorId, model: agentModel }
+            : undefined;
           if (hasStoredGeneric) {
             try {
               const cloned = await write(
@@ -1458,17 +1501,16 @@ export default function QuickAccessWizard({
                   ),
                   owner: ownerName,
                   projectId: targetProject.id,
+                  ...(agentExecution ? { agentExecution } : {}),
                 },
               );
-              provisionedWorkflow = await write(
-                `/api/workflows/${encodeURIComponent(cloned.id)}/publish`,
-                {},
-              ).catch(() => cloned);
+              provisionedWorkflow = cloned;
             } catch {
               provisionedWorkflow = await provisionFallbackProjectSOP(
                 targetProject.id,
                 cloneId,
                 ownerName,
+                agentExecution,
               );
             }
           } else {
@@ -1476,8 +1518,14 @@ export default function QuickAccessWizard({
               targetProject.id,
               cloneId,
               ownerName,
+              agentExecution,
             );
           }
+          const draft = provisionedWorkflow;
+          provisionedWorkflow = await write(`/api/workflows/${encodeURIComponent(draft.id)}/publish`, {}).catch((err) => {
+            if (agentExecution) throw err;
+            return draft;
+          });
         }
 
         if (
@@ -1513,12 +1561,20 @@ export default function QuickAccessWizard({
           location.origin,
         );
 
+      const boundRemote = parseGongfengRepo(boundRepo?.cloneUrl);
+      const boundSSH = boundRepo?.provider === "ssh";
+      const boundHTTPS = boundRepo?.provider === "https";
+      const boundCredentialReady = boundSSH ? hasSSHKey(boundRemote)
+        : boundHTTPS ? hasHTTPSCredential(boundRemote)
+          : latestUser?.gitHubCredentialConfigured;
       setCompletedSummary({
         project: targetProject,
         repository: boundRepo,
         workflow: provisionedWorkflow || activeWorkflow,
         rolesCount: roles.length,
-        gitReady: Boolean(boundRepo?.provider === "ssh" ? hasSSHKey(parseGongfengRepo(boundRepo.cloneUrl)) : latestUser?.gitHubCredentialConfigured),
+        repoCredentialLabel: boundSSH ? "Git SSH" : boundHTTPS ? boundRemote?.host || "Git HTTPS" : "GitHub",
+        gitReady: Boolean(boundCredentialReady),
+        executorReady,
         codeBuddyReady: Boolean(
           latestUser?.codeBuddyApiKeyConfigured ||
             storedUser?.codeBuddyApiKeyConfigured,
@@ -1693,7 +1749,7 @@ export default function QuickAccessWizard({
                             size={14}
                           />
                           <span>
-                            {completedSummary?.repository?.provider === "ssh" ? "Git SSH 访问：" : "GitHub 访问："}
+                            {completedSummary?.repoCredentialLabel} 访问：
                             {completedSummary?.gitReady
                               ? "已就绪"
                               : "未配置，克隆/推送私有仓库前可在个人配置补齐"}
@@ -1701,26 +1757,26 @@ export default function QuickAccessWizard({
                         </li>
                         <li
                           className={
-                            completedSummary?.codeBuddyReady || sponsoredModel
+                            completedSummary?.executorReady
                               ? "is-ok"
                               : "is-warn"
                           }
                         >
                           <HarnessIcon
                             name={
-                              completedSummary?.codeBuddyReady
+                              completedSummary?.executorReady
                                 ? "check"
                                 : "info"
                             }
                             size={14}
                           />
                           <span>
-                            CodeBuddy API Key：
-                            {completedSummary?.codeBuddyReady
+                            {executor.label} API Key：
+                            {(isCodeBuddy ? completedSummary?.codeBuddyReady : completedSummary?.executorReady)
                               ? "已配置"
-                              : sponsoredModel
+                              : isCodeBuddy && sponsoredModel
                                 ? `未配置。对话和 SOP 都会使用平台共享 Key（可用模型：${sharedModelNames(sponsoredModels, sponsoredModel)}），可以直接开始；配置自己的 Key 后可选用任意模型`
-                                : "未配置。对话可用平台默认模型，但运行 SOP 时节点需要它调模型，请先在个人配置补齐"}
+                                : "未配置，可在个人配置补齐"}
                           </span>
                         </li>
                         <li className="is-ok">
@@ -1826,12 +1882,12 @@ export default function QuickAccessWizard({
                       <section className="qa-cred-card">
                         <header className="qa-cred-head">
                           <div>
-                            <strong>GitHub 代码仓库授权</strong>
+                            <strong>代码仓库授权</strong>
                             <span>
-                              用于克隆私有仓库、创建分支、推送代码与发起 PR
+                              用于访问 GitHub、GitLab 等代码仓库
                             </span>
                           </div>
-                          <StatusPill ok={gitReady} />
+                          <StatusPill ok={gitReady || hasSSHKeys || storedUser?.gitHttpCredentialsConfigured} />
                         </header>
                         <div className="qa-cred-body">
                           <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" onClick={() => openCredentialSettings("gitToken")}>
@@ -1839,7 +1895,7 @@ export default function QuickAccessWizard({
                           </button>
                           <p className="qa-hint">在个人配置中完成授权，返回后继续；无需手动复制令牌。</p>
                           <p className="qa-hint">GitLab 等 SSH 仓库：<button type="button" className="qa-link-btn" onClick={() => openCredentialSettings("gitSshKey")}>{hasSSHKeys ? "管理 Git SSH 密钥" : "配置 Git SSH 密钥"}</button></p>
-                          <p className="qa-hint">工作区访问 GitLab、GitHub Enterprise 等 HTTPS 主机：<button type="button" className="qa-link-btn" onClick={() => openCredentialSettings("gitHttpCredentials")}>{storedUser?.gitHttpCredentialsConfigured ? "管理 Git 访问令牌" : "配置 Git 访问令牌"}</button></p>
+                          <p className="qa-hint">GitLab 等 HTTPS 仓库：<button type="button" className="qa-link-btn" onClick={() => openCredentialSettings("gitHttpCredentials")}>{storedUser?.gitHttpCredentialsConfigured ? "管理 Git 访问令牌" : "配置 Git 访问令牌"}</button></p>
                           <details>
                             <summary>使用访问令牌（高级）</summary>
                           <div className="qa-input-row">
@@ -1897,16 +1953,34 @@ export default function QuickAccessWizard({
                       <section className="qa-cred-card">
                         <header className="qa-cred-head">
                           <div>
-                            <strong>CodeBuddy API Key</strong>
+                            <strong>{executor.label} API Key</strong>
                             <span>
-                              {sponsoredModel
+                              {isCodeBuddy && sponsoredModel
                                 ? "可选：未配置时对话和 SOP 使用平台共享模型，配置后可选用其他模型"
                                 : "AI 对话与 SOP 节点调用模型时使用"}
                             </span>
                           </div>
-                          <StatusPill ok={codeBuddyReady} />
+                          <StatusPill ok={executorReady} />
                         </header>
                         <div className="qa-cred-body">
+                          <div className="qa-field">
+                            <span className="qa-label">AI 执行器</span>
+                            <HarnessSelect
+                              value={executor.id}
+                              options={executors.map((item) => ({ value: item.id, label: item.label }))}
+                              onChange={(id) => {
+                                if (id !== executor.id) setAgentModel("");
+                                setExecutorChoice(id);
+                              }}
+                              ariaLabel="AI 执行器"
+                              searchable
+                            />
+                          </div>
+                          {!isCodeBuddy ? (
+                            <button type="button" className="qa-btn qa-btn-outline qa-btn-sm" onClick={() => openCredentialSettings(modelCredential)}>
+                              {executorReady ? "管理凭据" : "配置凭据"}
+                            </button>
+                          ) : <>
                           <div className="qa-field">
                             <span className="qa-label">网络环境</span>
                             <HarnessSelect
@@ -1953,6 +2027,7 @@ export default function QuickAccessWizard({
                             {codeBuddyWarning ||
                               `${codeBuddyEnvLegacy && codeBuddyEnvChoice === null ? `原来填写的「${storedCodeBuddyEnvRaw}」无法识别，CodeBuddy 实际按国际站连接，点下一步改为当前选择。` : ""}Key 只能在创建它的站点使用：当前选择${codeBuddyEnvInfo.label}（${codeBuddyEnvInfo.site}），「获取 API Key」会打开该站点的密钥页。`}
                           </p>
+                          </>}
                         </div>
                       </section>
                     </div>
@@ -2214,13 +2289,16 @@ export default function QuickAccessWizard({
                                 </p>
                               ) : (
                                 <p key="help" className="qa-hint">
-                                  支持 Git HTTPS 链接或 Git SSH 地址，例如 <code>git@gitlab.com:group/repo.git</code>。
+                                  支持 GitHub、GitLab 的 HTTPS 或 SSH 地址，例如 <code>https://gitlab.com/group/repo</code>。
                                 </p>
                               )}
                               {selectedSSHRepo?.provider === "ssh" && sshKeysLoaded && !sshReady ? (
                                 <p className="qa-hint is-error" role="alert">
                                   {sshCredentials.error ? "无法读取 SSH 密钥配置，请稍后重试。" : `尚未配置 ${selectedSSHRepo.host} 的 SSH 密钥，可稍后在「个人配置 → Git SSH 密钥」添加。`}
                                 </p>
+                              ) : null}
+                              {httpsRepository && httpsCredentials && !repoCredentialReady ? (
+                                <p className="qa-hint">访问 {selectedRepo.host} 的私有仓库需要<button type="button" className="qa-link-btn" onClick={() => openCredentialSettings("gitHttpCredentials")}>配置该主机的 Git 访问令牌</button>。</p>
                               ) : null}
                             </div>
                           </div>
@@ -2240,6 +2318,23 @@ export default function QuickAccessWizard({
                           ariaLabel="默认交付 SOP"
                         />
                       </div>
+
+                      {projectMode === "create" ? (
+                        <div className="qa-field">
+                          <span className="qa-label">SOP 模型 · {executor.label}</span>
+                          <HarnessSelect
+                            value={agentModel}
+                            options={[
+                              { value: "", label: executorChoice ? "执行器默认模型" : "SOP 模板默认模型" },
+                              ...(modelOptions?.models || []).map((model) => ({ value: model.id, label: model.name || model.id })),
+                            ]}
+                            onChange={setAgentModel}
+                            ariaLabel="SOP 模型"
+                            searchable
+                            allowCustom={modelOptions?.customModel || false}
+                          />
+                        </div>
+                      ) : null}
 
                       <section className="qa-card qa-canvas">
                         <div className="qa-canvas-head">
@@ -2346,14 +2441,13 @@ export default function QuickAccessWizard({
                             <dt>凭据</dt>
                             <dd>
                               <span
-                                className={`qa-dot ${(sshRepository ? sshReady : gitReady) && (codeBuddyReady || sponsoredModel) ? "is-ok" : ""}`}
+                                className={`qa-dot ${repoCredentialReady && executorReady ? "is-ok" : ""}`}
                               />
                               <span>
-                                {sshRepository ? "Git SSH" : "GitHub"} {(sshRepository ? sshReady : gitReady) ? "已配置" : "未配置"} ·
-                                CodeBuddy{" "}
-                                {codeBuddyReady
+                                {repoCredentialLabel} {repoCredentialReady ? "已配置" : "未配置"} · {executor.label}{" "}
+                                {executorReady && (!isCodeBuddy || codeBuddyReady)
                                   ? "已配置"
-                                  : sponsoredModel
+                                  : isCodeBuddy && sponsoredModel
                                     ? "使用平台共享模型"
                                     : "未配置"}
                               </span>

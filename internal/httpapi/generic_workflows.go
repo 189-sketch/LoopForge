@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,11 +10,16 @@ import (
 	"agentflow/internal/domain"
 )
 
+type genericAgentExecution struct {
+	ExecutorID string `json:"executorId"`
+	Model      string `json:"model"`
+}
+
 // adoptGenericWorkflow clones a built-in generic template into a project: the
 // workflow becomes an editable draft and every role it references is cloned
 // into the same project with remapped ids, so the copy is immediately runnable
 // instead of failing on "agent not found".
-func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinition, id, name, owner, projectID string) (domain.WorkflowDefinition, error) {
+func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinition, id, name, owner, projectID string, execution genericAgentExecution) (domain.WorkflowDefinition, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return domain.WorkflowDefinition{}, errors.New("通用模板必须复制到具体项目后才能使用")
@@ -29,7 +35,7 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 	if sandboxID == "" {
 		return domain.WorkflowDefinition{}, errors.New("当前项目没有可用沙箱，请先在「沙箱管理」创建或共享一个沙箱")
 	}
-	agents, err := h.cloneGenericTemplateAgents(template.ID, projectID)
+	agents, err := h.cloneGenericTemplateAgents(template.ID, projectID, execution)
 	if err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
@@ -74,7 +80,7 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 // returns the source-id -> project-id mapping used to rewrite node bindings.
 // A role that already exists in the project is reused, so adopting the
 // template twice never overwrites local edits.
-func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID string) (map[string]string, error) {
+func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID string, execution genericAgentExecution) (map[string]string, error) {
 	template, ok := h.repo.GenericTemplateByWorkflow(workflowID)
 	if !ok {
 		return nil, fmt.Errorf("generic template %q not found", workflowID)
@@ -92,16 +98,26 @@ func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID strin
 	}
 	remap := make(map[string]string, len(template.Agents))
 	for _, source := range template.Agents {
+		sourceID := source.ID
+		if execution.ExecutorID != "" {
+			// Reuse copies with the same execution settings without editing the
+			// roles used by existing SOPs in the project.
+			hash := sha256.Sum256([]byte(projectID + "\x00" + source.ID + "\x00" + execution.ExecutorID + "\x00" + execution.Model))
+			sourceID = fmt.Sprintf("quick-agent-%x", hash[:12])
+		}
 		// Projects that did not get the plain template id (a sibling project
 		// owns it) hold a deterministic <id>-<project> clone instead; reuse it
 		// so re-adopting the template never duplicates the roles.
-		if existing, found := findGenericProjectClone(source.ID, projectID, h.repo.Agent, func(a domain.AgentDefinition) string { return a.ProjectID }); found {
+		if existing, found := findGenericProjectClone(sourceID, projectID, h.repo.Agent, func(a domain.AgentDefinition) string { return a.ProjectID }); found {
 			h.upgradeGenericTemplateAgent(&existing, source, projectID, now)
 			remap[source.ID] = existing.ID
 			continue
 		}
 		agent := source
-		agent.ID = h.availableGenericAgentID(source.ID, projectID)
+		agent.ID = h.availableGenericAgentID(sourceID, projectID)
+		if execution.ExecutorID != "" {
+			agent.ExecutorID, agent.Model, agent.Effort = execution.ExecutorID, execution.Model, ""
+		}
 		agent.ProjectID = projectID
 		agent.Shared = false
 		agent.Version = 1

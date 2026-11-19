@@ -2231,6 +2231,17 @@ paths:
                 projectId:
                   type: string
                   description: Target project. Empty or omitted retains the source project; generic templates require a target project.
+                agentExecution:
+                  type: object
+                  description: Optional CLI and model for the project roles copied from a generic template.
+                  required: [executorId]
+                  properties:
+                    executorId:
+                      type: string
+                      description: Built-in Agent executor ID.
+                    model:
+                      type: string
+                      description: An empty or omitted value uses the executor default.
       responses:
         "201":
           $ref: "#/components/responses/Workflow"

@@ -343,8 +343,8 @@ export default function App() {
     [uploading, setUploading] = useState(false),
     [runsRefresh, setRunsRefresh] = useState(0),
     [approvalSelection, setApprovalSelection] = useState(null),
-    [quickAccessOpen, setQuickAccessOpen] = useState(
-      () => new URLSearchParams(location.search).get("quickAccess") === "1",
+    [quickAccessMode, setQuickAccessMode] = useState(
+      () => new URLSearchParams(location.search).get("quickAccess") === "1" ? "setup" : "",
     ),
     [theme, setTheme] = useState(() => readThemePreference(localStorage)),
     [environmentVisibility, setEnvironmentVisibility] = useState(() => readJSON(environmentVisibilityKey, {}));
@@ -486,7 +486,7 @@ export default function App() {
       id: "new-project",
       label: "新建项目",
       icon: "plus",
-      onSelect: () => setQuickAccessOpen(true),
+      onSelect: () => setQuickAccessMode("create"),
     },
   ];
   function chooseProject(id) {
@@ -512,7 +512,7 @@ export default function App() {
   }
   function handleStarter(starter) {
     if (starter.id === "quick-access") {
-      setQuickAccessOpen(true);
+      setQuickAccessMode("setup");
       return;
     }
     if (starter.view) {
@@ -521,6 +521,15 @@ export default function App() {
     }
     if (starter.prompt) useStarter(starter.prompt);
   }
+  useEffect(() => {
+    function openProjectQuickAccess(event) {
+      if (event.origin === location.origin && event.source === window.parent && event.data?.type === "agentflow-chat-project-quick-access") {
+        setQuickAccessMode("create");
+      }
+    }
+    window.addEventListener("message", openProjectQuickAccess);
+    return () => window.removeEventListener("message", openProjectQuickAccess);
+  }, []);
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
@@ -2492,14 +2501,15 @@ export default function App() {
         />
       ) : null}
       <QuickAccessWizard
-        open={quickAccessOpen}
+        open={!!quickAccessMode}
+        createProject={quickAccessMode === "create"}
         user={chat.user}
         projects={chat.projects}
         projectId={chat.projectId}
-        defaultModel={chat.model}
+        executors={chat.executors}
         sponsoredModel={chat.sponsoredModel}
         sponsoredModels={chat.sponsoredModels}
-        onClose={() => setQuickAccessOpen(false)}
+        onClose={() => setQuickAccessMode("")}
         onOpenView={(view) => navigate(view)}
         onCredentialsSaved={chat.refreshUser}
         onCompleted={async (nextProjectId) => {

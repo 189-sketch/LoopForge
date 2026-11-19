@@ -142,6 +142,35 @@ func TestAdoptedTemplateRolesAreDeletableOnceTheCopyIsGone(t *testing.T) {
 	}
 }
 
+func TestGenericTemplateCloneUsesSelectedAgentExecution(t *testing.T) {
+	h, s := newGenericTemplateServer(t)
+	path := "/api/workflows/" + repo.GenericBackendDeliveryWorkflowID + "/clone"
+	requestJSON[map[string]string](t, h, http.MethodPost, path, map[string]any{
+		"id": "invalid", "name": "Invalid", "projectId": "alpha",
+		"agentExecution": map[string]string{"executorId": "unknown"},
+	}, http.StatusBadRequest)
+	standard := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPost, path, map[string]any{
+		"id": "standard", "name": "Standard", "projectId": "alpha",
+	}, http.StatusCreated)
+	custom := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPost, path, map[string]any{
+		"id": "custom", "name": "Custom", "projectId": "alpha",
+		"agentExecution": map[string]string{"executorId": "claude", "model": "claude-sonnet-4-6"},
+	}, http.StatusCreated)
+	for i, node := range custom.Nodes {
+		if node.Type != "agent" {
+			continue
+		}
+		role, ok := s.Agent(node.AgentID)
+		if !ok || role.ProjectID != "alpha" || role.ExecutorID != "claude" || role.Model != "claude-sonnet-4-6" {
+			t.Fatalf("node %s did not bind to the selected project role: %+v", node.ID, role)
+		}
+		if previous, ok := s.Agent(standard.Nodes[i].AgentID); !ok || previous.ID == role.ID || previous.ExecutorID == role.ExecutorID {
+			t.Fatalf("standard SOP role was changed: %+v", previous)
+		}
+	}
+	requestEmptyJSON[domain.WorkflowDefinition](t, h, http.MethodPost, "/api/workflows/custom/publish", http.StatusOK)
+}
+
 func TestGenericTemplateCloneCreatesProjectRolesAndRemapsNodes(t *testing.T) {
 	h, s := newGenericTemplateServer(t)
 	gongfeng := domain.MCPServerDefinition{

@@ -179,7 +179,7 @@ export function credentialHint(text) {
 }
 
 export function openCredentialSettings(field, sshRemote) {
-  const credential = CREDENTIALS[field] ? field : "";
+  const credential = CREDENTIALS[field] || /^agentCli\.[a-z-]+$/.test(field) ? field : "";
   if (window.parent !== window)
     window.parent.postMessage(
       { type: "agentflow-chat-open-view", view: "settings", credential, ...(credential === "gitSshKey" && sshRemote ? { sshRemote } : {}) },

@@ -1482,6 +1482,17 @@ function postNativeChatProject(frame){
 // requirement already @-mentioned. It waits here until the chat frame can
 // take it: in the frame URL on first mount, otherwise once the chat is ready.
 let pendingChatIssueMention=null;
+let pendingProjectQuickAccess=false;
+function postProjectQuickAccess(frame){
+  if(!pendingProjectQuickAccess||!nativeChatReady||frame?.dataset.src!=='native')return;
+  frame.contentWindow?.postMessage({type:'agentflow-chat-project-quick-access'},location.origin);
+  pendingProjectQuickAccess=false;
+}
+function openProjectQuickAccess(){
+  pendingProjectQuickAccess=true;
+  switchView('collaboration');
+  postProjectQuickAccess($('#chatNextFrame'));
+}
 function postPendingChatIssueMention(frame){
   if(!pendingChatIssueMention||!nativeChatReady||frame?.dataset.src!=='native')return;
   frame.contentWindow?.postMessage({type:'agentflow-chat-mention-issue',...pendingChatIssueMention},location.origin);
@@ -1515,6 +1526,7 @@ function mountNativeChat(){
       const message=event.data||{};
       if(message.type==='agentflow-chat-ready'){
         nativeChatReady=true;
+        postProjectQuickAccess(frame);
         postPendingChatIssueMention(frame);
         postNativeChatProject(frame);
         finishBootLoader();

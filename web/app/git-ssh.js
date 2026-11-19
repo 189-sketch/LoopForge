@@ -46,10 +46,14 @@ globalThis.LoopForgeGitHTTPS = function parseHTTPSRepository(raw) {
     const u=new URL(address),host=u.host.toLowerCase();
     if(u.username||u.password||u.search||u.hash||['github.com','git.example.com'].includes(u.hostname.toLowerCase()))return null;
     if(!/^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?$/i.test(host)||u.hostname.includes('..')||/^\d+(?:\.\d+){3}$/.test(u.hostname))return null;
-    const parts=u.pathname.replace(/^\/+|\/+$/g,'').split('/');
+    const gitlab=u.hostname.toLowerCase()==='gitlab.com';
+    const path=gitlab?u.pathname.split('/-/')[0]:u.pathname;
+    const parts=path.replace(/^\/+|\/+$/g,'').split('/');
     if(parts.some(part=>!part||decodeURIComponent(part)==='.'||decodeURIComponent(part)==='..'))return null;
     const name=parts[parts.length-1].replace(/\.git$/,'');if(!name)return null;
+    if(gitlab&&parts.length<2)return null;
     const cloneUrl='https://'+host+'/'+parts.join('/');
-    return {provider:'https',host,project:host+'/'+parts.join('/').replace(/\.git$/,''),name,cloneUrl,webUrl:cloneUrl.replace(/\.git$/,'')};
+    const webUrl=cloneUrl.replace(/\.git$/,'');
+    return {provider:'https',host,project:webUrl.slice('https://'.length),name,cloneUrl:gitlab?webUrl+'.git':cloneUrl,webUrl};
   }catch{return null}
 };

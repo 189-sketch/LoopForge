@@ -1306,10 +1306,11 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		c.JSON(200, stored)
 	case "/api/workflows/:id/clone":
 		var req struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Owner     string `json:"owner"`
-			ProjectID string `json:"projectId"`
+			ID             string                `json:"id"`
+			Name           string                `json:"name"`
+			Owner          string                `json:"owner"`
+			ProjectID      string                `json:"projectId"`
+			AgentExecution genericAgentExecution `json:"agentExecution"`
 		}
 		if !decode(c, &req) {
 			return
@@ -1332,8 +1333,16 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if !h.requireProjectWriter(c, strings.TrimSpace(req.ProjectID), taken.ProjectID) {
 			return
 		}
+		req.AgentExecution.ExecutorID = strings.TrimSpace(req.AgentExecution.ExecutorID)
+		req.AgentExecution.Model = strings.TrimSpace(req.AgentExecution.Model)
+		if req.AgentExecution != (genericAgentExecution{}) {
+			if _, ok := repo.BuiltInExecutor(req.AgentExecution.ExecutorID); !v.Generic || !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "通用 SOP 角色需要选择受支持的 CLI"})
+				return
+			}
+		}
 		if v.Generic {
-			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID)
+			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, req.AgentExecution)
 			if err != nil {
 				respond(c, err)
 				return

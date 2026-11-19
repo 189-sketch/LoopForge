@@ -20,6 +20,13 @@ func HTTPSRepositoryURL(raw string) (remote, name string, err error) {
 		return "", "", err
 	}
 	path := strings.Trim(u.Path, "/")
+	if host == "gitlab.com" {
+		path, _, _ = strings.Cut(path, "/-/")
+		if !strings.Contains(path, "/") {
+			return "", "", fmt.Errorf("GitLab 地址缺少命名空间或仓库名称")
+		}
+		u.RawPath = ""
+	}
 	if path == "" {
 		return "", "", fmt.Errorf("Git 地址缺少仓库路径")
 	}
@@ -35,6 +42,9 @@ func HTTPSRepositoryURL(raw string) (remote, name string, err error) {
 	name = strings.TrimSuffix(path[strings.LastIndex(path, "/")+1:], ".git")
 	if name == "" {
 		return "", "", fmt.Errorf("Git 仓库名称不能为空")
+	}
+	if host == "gitlab.com" && !strings.HasSuffix(u.Path, ".git") {
+		u.Path += ".git"
 	}
 	return u.String(), name, nil
 }
