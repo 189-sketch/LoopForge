@@ -1846,7 +1846,8 @@ async function renderPersonalSettings(){
   if(account){
     const name=user.chineseName||user.loginName||userDisplay(user);
     const login=user.loginName&&user.loginName!==name?`<small>${escapeHTML(user.loginName)}</small>`:'';
-    account.innerHTML=`<span class="credential-avatar">${userAvatarHTML(user,150)}</span><div><b>${escapeHTML(name)}</b>${login}</div>`;
+    account.innerHTML=`<span class="credential-avatar">${userAvatarHTML(user,150)}</span><div><b>${escapeHTML(name)}</b>${login}</div><button type="button" id="editOwnProfile" class="button ghost small">${lfT('编辑资料','Edit profile')}</button>`;
+    account.querySelector('#editOwnProfile').onclick=()=>editOwnProfile(user);
   }
   host.innerHTML='<section class="credential-panel is-entering" id="credentialPanel"></section>';
   const panel=host.querySelector('#credentialPanel');
@@ -1861,6 +1862,60 @@ async function renderPersonalSettings(){
     const cached=gitTokenVerifyFor(user);
     if(!cached||(cached.busy&&!state.gitTokenVerifyInFlight)){state.gitTokenVerifyInFlight=true;refreshGitTokenStatus().finally(()=>{state.gitTokenVerifyInFlight=false})}
   }
+}
+async function editOwnProfile(user){
+  let profile;
+  try{profile=await api('/api/auth/profile')}catch(err){return toast(err.message,'err')}
+  if(state.currentUser!==user||$('#ownProfileDialog'))return;
+  const dialog=document.createElement('dialog');
+  dialog.id='ownProfileDialog';
+  dialog.setAttribute('aria-labelledby','ownProfileTitle');
+  dialog.innerHTML=`<form class="modal-card">
+    <h2 id="ownProfileTitle">${lfT('编辑个人资料','Edit profile')}</h2>
+    <p class="modal-hint" data-i18n-data>${escapeHTML(user.loginName)}</p>
+    <label class="modal-label" for="ownName">${lfT('中文名','Display name')}</label>
+    <input class="input" id="ownName" name="chineseName" autocomplete="name" required autofocus>
+    ${profile.hasPassword?`<details><summary>${lfT('修改密码','Change password')}</summary>
+      <label class="modal-label" for="ownCurrent">${lfT('当前密码','Current password')}</label>
+      <input class="input" id="ownCurrent" name="currentPassword" type="password" autocomplete="current-password">
+      <label class="modal-label" for="ownNext">${lfT('新密码（6 至 72 字节）','New password (6 to 72 bytes)')}</label>
+      <input class="input" id="ownNext" name="newPassword" type="password" autocomplete="new-password">
+      <label class="modal-label" for="ownConfirm">${lfT('确认新密码','Confirm new password')}</label>
+      <input class="input" id="ownConfirm" name="confirmPassword" type="password" autocomplete="new-password">
+    </details>`:`<p class="modal-hint">${lfT('此账号由外部登录服务管理密码。','Your sign-in provider manages your password.')}</p>`}
+    <p role="alert" hidden></p>
+    <div class="modal-actions"><button class="button ghost" type="button">${lfT('取消','Cancel')}</button><button class="button primary" type="submit">${lfT('保存','Save')}</button></div>
+  </form>`;
+  const form=dialog.querySelector('form'),fields=form.elements,submit=form.querySelector('[type=submit]'),alert=form.querySelector('[role=alert]');
+  fields.chineseName.value=profile.chineseName||user.loginName;
+  dialog.onclose=()=>dialog.remove();
+  form.querySelector('[type=button]').onclick=()=>dialog.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(submit.disabled)return;
+    const fail=message=>{alert.hidden=false;alert.textContent=message};
+    const input={chineseName:fields.chineseName.value.trim()};
+    if(!input.chineseName)return fail(lfT('请输入中文名','Enter a display name.'));
+    if(form.querySelector('details')?.open){
+      input.currentPassword=fields.currentPassword.value;
+      input.newPassword=fields.newPassword.value;
+      if(!input.currentPassword||!input.newPassword)return fail(lfT('请填写当前密码和新密码','Enter both passwords.'));
+      if(input.newPassword!==fields.confirmPassword.value)return fail(lfT('两次输入的新密码不一致','The new passwords do not match.'));
+    }
+    submit.disabled=true;
+    try{
+      const result=await api('/api/auth/profile',{method:'PUT',body:JSON.stringify(input)});
+      user.chineseName=result.chineseName;
+      const stored=userById(user.id);
+      if(stored)stored.chineseName=user.chineseName;
+      dialog.close();
+      renderUserBadge();
+      renderPersonalSettings();
+      toast(lfT('个人资料已保存','Profile saved.'),'ok');
+    }catch(err){fail(err.message)}finally{submit.disabled=false}
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 // 谁能改通用模板是平台级权限，不属于任何一个项目，也不属于个人凭据；
 // 只有平台管理员能看到「平台管理」入口。

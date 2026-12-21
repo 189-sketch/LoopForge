@@ -290,6 +290,11 @@ function renderProjectAdminHead(){
   const counts=projectCounts(state.projectAdminDetailId,state.issueSnapshotReady?state.data.issues:undefined,state.issueSnapshotReady?state.data.runs:undefined),sop=projectWorkflowName(d.workflowId),members=projectPeopleIds(d).length;
   const permission=canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings'):lfT('项目配置只读','Read-only project settings');
   head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(displayName)}" data-i18n-skip>${escapeHTML(displayName)}</span>${key?`<span class="pa-chip" data-i18n-skip>${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p${creating?'':' data-i18n-data'}>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts,saved?.id)}${sop?`<span data-i18n-data>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div><p class="pa-count-scope" data-i18n-skip>${lfT('需求包含可见的平台需求和已同步的 Issue。LOOP 运行也包含从流程设计或 API 直接启动的记录。','Requirements include visible local work items and synced issues. LOOP runs include those started directly from the designer or API.')}</p>`}</div>`;
+  if(!creating&&canManageProjectSettings(saved)){
+    head.insertAdjacentHTML('beforeend',`<div class="heading-actions"><button type="button" class="button ghost small" data-export-project>${lfT('导出配置','Export config')}</button><button type="button" class="button ghost small" data-import-project>${lfT('导入配置','Import config')}</button></div>`);
+    head.querySelector('[data-export-project]').onclick=()=>exportConfigFile(saved.id);
+    head.querySelector('[data-import-project]').onclick=()=>pickConfigFile(saved.id,false);
+  }
   head.querySelectorAll('[data-project-metric]').forEach(link=>link.onclick=event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     event.preventDefault();

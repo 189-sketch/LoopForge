@@ -400,6 +400,7 @@ function sopCatalogCard(w,metrics,live){
 }
 // --- 流程模板卡片 · ⋯ 菜单 -----------------------------------------------------
 const SOP_MENU_ACTIONS={
+  export:{hook:'data-export-workflow',run:id=>exportConfigFile(state.projectFilter,id)},
   share:{hook:'data-share-workflow',run:id=>toggleShare('workflow',id)},
   archive:{hook:'data-archive-workflow',run:id=>changeWorkflowArchive(id,true)},
   restore:{hook:'data-restore-workflow',run:id=>changeWorkflowArchive(id,false)},
@@ -417,6 +418,7 @@ function sopCardMenuItems(w){
   if(!catalogOwned(w.projectId))return [];
   const actions=[{action:'dependencies',label:lfT('查看运行依赖','View run dependencies'),icon:'check'}];
   if(!issueProjectWritable(w.projectId))return actions;
+  actions.push({action:'export',label:lfT('导出 LOOP','Export LOOP'),icon:'download'});
   if(w.status==='archived')actions.push({action:'restore',label:lfT('恢复为草稿','Restore as draft'),icon:'refresh'});
   else actions.push(
     {action:'share',label:w.shared?'取消共享':'共享给其他项目',icon:w.shared?'close':'arrow-up'},
@@ -746,6 +748,12 @@ function sopCatalogEmptyMessage(scope, writable, hasDefault){
 function renderSOPCatalog(){
   const writable=issueProjectWritable(state.projectFilter);
   const create=$('#newSOP');if(create)create.hidden=!writable;
+  const importButton=$('#importSOP');
+  if(importButton){
+    importButton.hidden=!writable||!state.projectFilter;
+    importButton.textContent=lfT('导入 LOOP','Import LOOP');
+    importButton.onclick=()=>pickConfigFile(state.projectFilter,true);
+  }
   renderCatalogScopes();
   let workflows=scopedWorkflows();
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));

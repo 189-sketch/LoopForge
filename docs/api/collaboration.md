@@ -2,6 +2,18 @@
 
 认证、通用状态码和基础 URL 见 [README](README.md)。本页数组接口没有分页。
 
+## 个人资料
+
+登录后在「个人配置」中点击「编辑资料」。
+接口只接受当前用户的交互式登录会话，不接受个人 API Token 或请求体中的用户 ID。
+
+- `GET /api/auth/profile` 返回 `chineseName` 和 `hasPassword`。
+- `PUT /api/auth/profile` 接受 `chineseName`，去掉首尾空白后允许 1 至 128 个字符。
+- 本地密码账号可以同时提交 `currentPassword` 与 `newPassword`，新密码长度为 6 至 72 字节。
+
+当前密码验证失败时，中文名和密码均保持原值。
+登录名保持不变。
+
 ## 项目
 
 ### `GET /api/projects`
@@ -42,6 +54,33 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
   -d '{"id":"platform","name":"平台研发"}' \
   "$AGENTFLOW_URL/api/projects"
 ```
+
+## 项目配置与单个 LOOP 的导入导出
+
+在「项目配置」打开项目详情，使用「导出配置」和「导入配置」。
+单个 LOOP 可在「流程模板」的本项目卡片菜单导出，在目标项目的流程模板页选择「导入 LOOP」。
+启用认证时，整包操作需要项目 Owner 或平台管理员权限，单个 LOOP 操作需要项目写权限。
+
+| 范围 | 导出 GET | 导入 POST |
+| --- | --- | --- |
+| 项目 | `/api/projects/{id}/config/export` | `/api/projects/{id}/config/import` |
+| 单个 LOOP | `/api/projects/{id}/config/export?workflowId={workflowId}` | `/api/projects/{id}/config/import?scope=workflow` |
+
+将导出的 `loopforge/config-v1` JSON 文件作为请求体提交到目标项目，文件上限为 128 MiB。
+导入会创建独立副本并重写包内引用，重复导入会再次创建副本。
+任一写入失败将回滚本次导入。
+
+单个 LOOP 包含本项目内的子流程、角色、规则、技能、项目 MCP、关联附件、沙箱和导出者拥有的关联知识连接器。
+外部共享资源和内置资源按标识引用，目标环境需要提供相应资源。
+项目包还包括未被流程引用的项目资产、仓库、流程套餐、运行评估、RSI 预算与检测模型、TAPD 设置和定时任务。
+目标项目已有的自定义默认流程和默认仓库会保留。
+共享任务订阅按所选版本与参数展开为独立任务。
+
+导入后 LOOP 为私有草稿，定时任务、知识连接器和新导入的检测配置处于停用状态。
+项目成员、个人凭据、项目凭据、连接器密钥、机器绑定、通知通道和执行历史不会迁移。
+仅指定个人的审批节点改由目标项目 Owner 审批，已有的审批角色保留。
+启用前请检查依赖、审批人、通知和凭据绑定。
+脚本、提示词、普通环境变量和附件可能包含手工写入的敏感信息，分享前请检查文件内容。
 
 ## 仓库
 

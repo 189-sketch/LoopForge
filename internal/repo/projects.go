@@ -16,6 +16,24 @@ import (
 
 // ---------- Projects ----------
 
+// WithProjectConfigImport serializes changes to defaults with regular project
+// edits and commits all imported resources in the same transaction.
+func (r *ProjectsRepo) WithProjectConfigImport(target domain.Project, fn func(*Store, domain.Project) error) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.lockProjectInTx(tx, target.ID); err != nil {
+			return err
+		}
+		p, err := r.projectWithMembersInTx(tx, target.ID)
+		if err != nil {
+			return err
+		}
+		if p.ArchivedAt != nil || p.MembersVersion != target.MembersVersion {
+			return errors.New("项目状态或成员已变更，请刷新后重试")
+		}
+		return fn(newStore(tx), p)
+	})
+}
+
 func projectMembersVersion(ownerID int64, members []domain.ProjectMember) string {
 	ordered := append([]domain.ProjectMember(nil), members...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].UserID < ordered[j].UserID })

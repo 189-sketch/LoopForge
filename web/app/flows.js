@@ -849,15 +849,15 @@ function renderEdges(){
   const wf=state.workflow,del=(x,y)=>`<g class="fd-e-del" transform="translate(${x} ${y})"><circle r="9"/><path d="M -3 -3 L 3 3 M 3 -3 L -3 3"/></g>`;
   let html='<defs><marker id="fdArrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fd-arrow" d="M1 1.5 8.5 5 1 8.5"/></marker><marker id="fdArrowHover" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fd-arrow hover" d="M1 1.5 8.5 5 1 8.5"/></marker><marker id="fdArrowReject" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fd-arrow rj" d="M1 1.5 8.5 5 1 8.5"/></marker></defs>';
   if(wf){
-    const byId=new Map(wf.nodes.map(n=>[n.id,n]));
-    wf.edges.forEach((e,edgeIndex)=>{
+    const byId=new Map((wf.nodes||[]).map(n=>[n.id,n]));
+    (wf.edges||[]).forEach((e,edgeIndex)=>{
       const a=byId.get(e.source),b=byId.get(e.target);if(!a||!b)return;
       const p=flowPortPoint(a,'success'),q=flowPortPoint(b,'in'),d=flowCurve(p,q);
       const label=a.defaultTarget===e.target?'默认':e.condition?.type==='route'?`route: ${(e.condition.values||[]).join(', ')}`:e.condition?.type==='artifact'?`${e.condition.artifact}${e.condition.pointer||''} = ${JSON.stringify(e.condition.equals)}`:'';
       const mx=(p.x+q.x)/2,my=(p.y+q.y)/2;
       html+=`<g class="fd-e" data-edge="${escapeHTML(e.id)}" data-edge-index="${wf.edges.slice(0,edgeIndex).filter(x=>x.source===e.source).length}" data-edge-source="${escapeHTML(e.source)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path" d="${d}"/>${label?`<g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-65" y="-10" width="130" height="20" rx="10"/><text text-anchor="middle" y="3.5">${escapeHTML(label.length>24?label.slice(0,24)+'…':label)}</text></g>`:''}${del(mx+75,my)}<title>${escapeHTML(a.name)} → ${escapeHTML(b.name)} · 点击配置条件</title></g>`;
     });
-    wf.nodes.forEach(n=>{
+    (wf.nodes||[]).forEach(n=>{
       const t=n.rejectTo&&byId.get(n.rejectTo);if(!t)return;
       const {d,mx,my}=flowRejectPath(n,t);
       html+=`<g class="fd-e rj" data-reject-from="${escapeHTML(n.id)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path reject-edge" d="${d}"/><g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-30" y="-10" width="60" height="20" rx="10"/><text text-anchor="middle" y="3.5">失败打回</text></g>${del(mx+42,my)}<title>${escapeHTML(n.name)} 失败打回到 ${escapeHTML(t.name)} · 点击取消</title></g>`;

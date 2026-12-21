@@ -329,11 +329,7 @@ func (h *authHandlers) authExchange(c *gin.Context) {
 	}
 	// 当兑换到合法员工身份时，持久化至数据库 users 表
 	if user != nil && !user.IsGuest && user.LoginName != "" && h.repo != nil {
-		if putErr := h.repo.PutUser(user.ToDomain()); putErr != nil {
-			log.Printf("[auth] persist user %s failed: %v", user.LoginName, putErr)
-		} else if saved, ok := h.repo.UserByLoginName(user.LoginName); ok {
-			user.ID = saved.ID
-		}
+		h.syncAuthUserRecord(user, "exchange")
 	}
 	if user != nil && !user.IsGuest && h.loginDisabled(user.LoginName) {
 		h.disabledGuest(c)
