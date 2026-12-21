@@ -435,7 +435,7 @@
           </div>
           <p class="eyebrow">生产流程</p><h1>LOOP 流程</h1><p class="sop-explainer"><b>LOOP</b> 是可复用的 AI 协作流程，由 Agent、脚本和人工审批节点组成：输入一条需求，按步骤产出文档、代码或 PR。</p><p>「本项目」的 LOOP 只在当前项目里用；共享后，其他项目可以在「团队共享」里选用；「内置」LOOP 由平台提供，复制到本项目后即可运行和修改。</p>
         </div>
-        <div class="heading-actions"><button id="refreshSOPs" class="button ghost" type="button">↻ 刷新</button><button id="newSOP" class="button primary" type="button">＋ 新建 LOOP</button></div>
+        <div class="heading-actions"><button id="refreshSOPs" class="button ghost" type="button">↻ 刷新</button><button id="importSOP" class="button ghost" type="button" hidden>导入 LOOP</button><button id="newSOP" class="button primary" type="button">＋ 新建 LOOP</button></div>
       </div>
       <div class="sop-page">
         <div id="sopOverview" class="sop-overview"></div>
@@ -1507,6 +1507,7 @@
   <script src="/app/assistant-models.js"></script>
   <script src="/app/access.js"></script>
   <script src="/app/dashboards.js"></script>
+  <script src="/app/config-transfer.js"></script>
   <script src="/app/sops.js?v=20261204readonly"></script>
   <script src="/app/issue-model.js"></script>
   <script src="/app/projects.js"></script>

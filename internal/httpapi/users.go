@@ -17,6 +17,48 @@ type usersHandlers struct {
 	*deps
 }
 
+func (h *usersHandlers) ownProfile(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, false)
+	_, token := bearerToken(c.Request)
+	if token || !ok || user.ID <= 0 {
+		c.JSON(401, gin.H{"error": "请登录后管理个人账号"})
+		return
+	}
+	if c.Request.Method == http.MethodPut {
+		var input struct {
+			ChineseName     string `json:"chineseName"`
+			CurrentPassword string `json:"currentPassword"`
+			NewPassword     string `json:"newPassword"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&input) != nil {
+			c.JSON(400, gin.H{"error": "个人资料格式错误"})
+			return
+		}
+		if input.CurrentPassword != "" || input.NewPassword != "" {
+			if !h.allowPasswordAttempt(c.RemoteIP()) {
+				c.JSON(429, gin.H{"error": "尝试次数过多，请稍后再试"})
+				return
+			}
+			if len(input.NewPassword) < repo.MinPasswordLength || len(input.NewPassword) > repo.MaxPasswordLength {
+				c.JSON(400, gin.H{"error": "新密码长度须为 6 至 72 字节"})
+				return
+			}
+		}
+		if err := h.repo.UpdateOwnProfile(user.ID, input.ChineseName, input.CurrentPassword, input.NewPassword); err != nil {
+			if errors.Is(err, repo.ErrCurrentPassword) || errors.Is(err, repo.ErrProfileName) {
+				c.JSON(400, gin.H{"error": err.Error()})
+			} else {
+				c.JSON(500, gin.H{"error": "保存个人资料失败"})
+			}
+			return
+		}
+		user.ChineseName = strings.TrimSpace(input.ChineseName)
+	}
+	c.JSON(200, gin.H{"chineseName": user.ChineseName, "hasPassword": h.repo.HasLocalPassword(user.ID)})
+}
+
 func (h *usersHandlers) users(c *gin.Context) {
 	if h.repo == nil {
 		c.JSON(http.StatusOK, []domain.User{})

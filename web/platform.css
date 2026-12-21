@@ -2474,8 +2474,17 @@ body:has(#settingsView.active, #kbConnDrawer.open, #kbDrawer.open, #repoDrawer.o
    (84px under a drawer) there. :where() keeps the specificity equal to the
    footer lift's so the order above still decides. */
 body:has(#collaborationView.active:not(:where([data-chat-layout="home"]))) #toastContainer{bottom:136px}
-.credential-account{display:flex;align-items:center;gap:8px;min-width:0;max-width:45%;color:var(--hui-secondary)}
+.credential-account{display:flex;align-items:center;gap:8px;min-width:0;max-width:65%;color:var(--hui-secondary)}
 .credential-account[hidden]{display:none}
+#editOwnProfile{flex:none}
+#ownProfileDialog{border:0;padding:0;background:transparent;max-width:calc(100vw - 32px);color:var(--hui-text);border-radius:16px}
+#ownProfileDialog::backdrop{background:var(--hui-scrim)}
+#ownProfileDialog .modal-card{width:min(400px,calc(100vw - 32px));margin:0}
+#ownProfileDialog .input{width:100%}
+#ownProfileDialog details{margin-top:16px}
+#ownProfileDialog summary{cursor:pointer;font-weight:500}
+#ownProfileDialog [role=alert]{color:var(--danger);margin-top:12px}
+@media(max-width:600px){#settingsView .personal-settings-heading{flex-wrap:wrap}.credential-account{max-width:100%}}
 .credential-account>div{min-width:0}
 .credential-avatar{position:relative;display:grid;place-items:center;flex:none;width:24px;height:24px;overflow:hidden;border-radius:50%;background:var(--hui-soft);color:var(--hui-secondary);font-size:12px;font-weight:550}
 .credential-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}

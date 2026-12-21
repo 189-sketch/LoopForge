@@ -4,9 +4,13 @@ import (
 	"agentflow/internal/domain"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // Local accounts are an optional identity adapter. User IDs, permissions and
@@ -41,6 +45,51 @@ func (r *UsersRepo) SetLocalPassword(userID int64, password string) error {
 }
 
 var ErrLoginTaken = errors.New("login already exists")
+
+var ErrCurrentPassword = errors.New("当前密码不正确或已变更")
+var ErrProfileName = errors.New("中文名须为 1 至 128 个字符，不能包含控制字符")
+
+func (r *UsersRepo) HasLocalPassword(id int64) bool {
+	var count int64
+	return r.DB.Model(&localAccountRow{}).Where("user_id = ?", id).Count(&count).Error == nil && count > 0
+}
+
+// UpdateOwnProfile only changes the display name and an existing local password.
+func (r *UsersRepo) UpdateOwnProfile(id int64, name, current, next string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 128 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return ErrProfileName
+	}
+	var account localAccountRow
+	var hash []byte
+	if current != "" || next != "" {
+		if len(next) < MinPasswordLength || len(next) > MaxPasswordLength {
+			return errPasswordLength
+		}
+		if len(current) > MaxPasswordLength || r.DB.Where("user_id = ?", id).Take(&account).Error != nil ||
+			bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), []byte(current)) != nil {
+			return ErrCurrentPassword
+		}
+		var err error
+		hash, err = bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+	}
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if hash != nil {
+			// A concurrent password reset must win over a stale verification.
+			res := tx.Model(&localAccountRow{}).Where("user_id = ? AND password_hash = ?", id, account.PasswordHash).Update("password_hash", string(hash))
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrCurrentPassword
+			}
+		}
+		return tx.Model(&userRow{}).Where("id = ?", id).Updates(map[string]any{"chinese_name": name, "updated_at": time.Now().UTC()}).Error
+	})
+}
 
 func (r *UsersRepo) LocalAccountCount() (int64, error) {
 	var n int64
